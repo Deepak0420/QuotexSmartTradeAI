@@ -283,6 +283,16 @@ class MainActivity : AppCompatActivity() {
                 Intent(this, CandleImportActivity::class.java)
             )
         }
+        val outcomeTrackerButton = makeButton(
+    "VIEW WIN / LOSS RESULTS",
+    Color.rgb(0, 150, 150)
+)
+
+outcomeTrackerButton.setOnClickListener {
+    startActivity(
+        Intent(this, OutcomeTrackerActivity::class.java)
+    )
+}
 
         val analysisTitle = makeHeading("SCREEN TEXT ANALYSIS")
         val signalTitle = makeHeading("TECHNICAL SIGNAL ENGINE")
@@ -298,7 +308,7 @@ class MainActivity : AppCompatActivity() {
             "• Candlestick Patterns - pending integration\n\n" +
             "• BUY BIAS / SELL BIAS / WAIT\n\n" +
             "• Signal History - pending integration\n\n" +
-            "• Outcome Tracker - pending integration"
+            "• Signal Outcome Tracker (WIN / LOSS / DRAW)"
         )
 
         val safetyTitle = makeHeading("SAFETY MODE")
@@ -329,6 +339,7 @@ class MainActivity : AppCompatActivity() {
 
         // Show CSV import button on the main dashboard
         content.addView(importCandlesButton)
+        content.addView(outcomeTrackerButton)
 
         content.addView(analysisTitle)
         content.addView(chartAnalysisText)
