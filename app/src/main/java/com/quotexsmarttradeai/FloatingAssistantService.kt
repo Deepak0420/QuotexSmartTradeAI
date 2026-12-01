@@ -1,3 +1,4 @@
+
 package com.quotexsmarttradeai
 
 import android.app.Notification
@@ -50,6 +51,7 @@ class FloatingAssistantService : Service() {
 
     private var signalLabel: TextView? = null
     private var signalDetailsLabel: TextView? = null
+    private var outcomeStatsLabel: TextView? = null
 
     private val serviceScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -193,6 +195,7 @@ class FloatingAssistantService : Service() {
         serviceScope.launch {
             SignalAnalysisRepository.state.collect { state ->
                 renderSignalState(state)
+                renderOutcomeStats()
             }
         }
     }
@@ -256,6 +259,18 @@ class FloatingAssistantService : Service() {
             "INDICATORS\n$indicatorText\n\n" +
             "REASONS\n$reasonText\n\n" +
             "UPDATED: ${state.lastUpdated?.let { formatTime(it) } ?: "Not updated"}"
+    }
+
+    private fun renderOutcomeStats() {
+
+        val stats = SignalAnalysisRepository.getOutcomeStats()
+
+        outcomeStatsLabel?.text =
+            "TOTAL SIGNALS: ${stats.total}\n" +
+            "WIN: ${stats.wins}   LOSS: ${stats.losses}\n" +
+            "DRAW: ${stats.draws}   PENDING: ${stats.pending}\n" +
+            "WIN RATE: ${String.format(Locale.US, "%.2f", stats.winRate)}%\n\n" +
+            "Results based on stored candle data."
     }
 
     private fun formatValue(value: Double?): String {
@@ -491,6 +506,18 @@ class FloatingAssistantService : Service() {
         box.addView(signalDetailsLabel)
 
         box.addView(
+            label("SIGNAL PERFORMANCE", 13f, cyan, true)
+        )
+
+        outcomeStatsLabel = label(
+            "Loading signal results...",
+            12f,
+            white,
+            false
+        )
+        box.addView(outcomeStatsLabel)
+
+        box.addView(
             label(
                 "READ-ONLY ADVISORY MODE",
                 11f,
@@ -546,6 +573,7 @@ class FloatingAssistantService : Service() {
             updatedLabel = null
             signalLabel = null
             signalDetailsLabel = null
+            outcomeStatsLabel = null
         }
     }
 
@@ -576,6 +604,8 @@ class FloatingAssistantService : Service() {
         renderSignalState(
             SignalAnalysisRepository.getCurrentState()
         )
+
+        renderOutcomeStats()
     }
 
     private fun removePanel() {
@@ -594,6 +624,7 @@ class FloatingAssistantService : Service() {
         updatedLabel = null
         signalLabel = null
         signalDetailsLabel = null
+        outcomeStatsLabel = null
     }
 
     private fun label(
@@ -656,4 +687,3 @@ class FloatingAssistantService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
-
