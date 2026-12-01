@@ -1,5 +1,7 @@
+
 package com.quotexsmarttradeai
 
+import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,13 @@ object SignalAnalysisRepository {
 
     val state: StateFlow<SignalAnalysisState> =
         _state.asStateFlow()
+
+    @Synchronized
+    fun initialize(context: Context) {
+        SignalHistoryRepository.initialize(
+            context.applicationContext
+        )
+    }
 
     @Synchronized
     fun addCandles(
@@ -55,9 +64,29 @@ object SignalAnalysisRepository {
             timeframe = timeframe
         )
 
+        var finalStatus = analysis.validationMessage
+
+        if (analysis.isDataValid && analysis.signal != null) {
+
+            val latestCandle = storedCandles.lastOrNull()
+
+            if (latestCandle != null) {
+
+                val saved = SignalHistoryRepository.record(
+                    timeframe = timeframe,
+                    candleTimestamp = latestCandle.timestamp,
+                    signal = analysis.signal
+                )
+
+                if (!saved) {
+                    finalStatus += " | SIGNAL HISTORY SAVE FAILED"
+                }
+            }
+        }
+
         _state.value = SignalAnalysisState(
             timeframe = timeframe,
-            status = analysis.validationMessage,
+            status = finalStatus,
             signal = analysis.signal,
             isDataValid = analysis.isDataValid,
             candleCount = storedCandles.size,
@@ -73,9 +102,13 @@ object SignalAnalysisRepository {
     }
 
     @Synchronized
+    fun getSignalHistory(): List<SignalHistoryEntry> {
+        return SignalHistoryRepository.getHistory()
+    }
+
+    @Synchronized
     fun reset() {
         candleManager.clearAll()
         _state.value = SignalAnalysisState()
     }
 }
-
