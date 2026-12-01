@@ -35,6 +35,8 @@ class ScreenCaptureService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var isCleaning = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(
@@ -64,6 +66,8 @@ class ScreenCaptureService : Service() {
         }
 
         try {
+            isCleaning = false
+
             createNotificationChannel()
             startCaptureForeground()
 
@@ -71,9 +75,26 @@ class ScreenCaptureService : Service() {
                 Context.MEDIA_PROJECTION_SERVICE
             ) as MediaProjectionManager
 
-            mediaProjection = manager.getMediaProjection(
+            val projection = manager.getMediaProjection(
                 resultCode,
                 resultData
+            )
+
+            if (projection == null) {
+                stopCapture()
+                return START_NOT_STICKY
+            }
+
+            mediaProjection = projection
+
+            // Register callback BEFORE creating VirtualDisplay.
+            projection.registerCallback(
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        cleanup(stopProjection = false)
+                    }
+                },
+                mainHandler
             )
 
             startScreenCapture()
@@ -108,7 +129,9 @@ class ScreenCaptureService : Service() {
         val notification: Notification =
             NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Quotex SmartTradeAI")
-                .setContentText("Authorized chart screen capture is active")
+                .setContentText(
+                    "Authorized chart screen capture is active"
+                )
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true)
                 .build()
@@ -144,25 +167,27 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        imageReader = ImageReader.newInstance(
+        val reader = ImageReader.newInstance(
             width,
             height,
             PixelFormat.RGBA_8888,
             2
         )
 
-        imageReader?.setOnImageAvailableListener(
-            { reader ->
+        imageReader = reader
+
+        reader.setOnImageAvailableListener(
+            { imageReader ->
 
                 try {
-                    val image = reader.acquireLatestImage()
+                    val image = imageReader.acquireLatestImage()
 
-                    // Frame is received. OCR processing
-                    // will be connected in the next step.
+                    // A frame has arrived.
+                    // OCR will be connected in a later step.
                     image?.close()
 
                 } catch (_: Exception) {
-                    // Ignore an individual frame error.
+                    // Ignore individual frame errors.
                 }
 
             },
@@ -175,37 +200,45 @@ class ScreenCaptureService : Service() {
             height,
             density,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface,
+            reader.surface,
             null,
-            mainHandler
-        )
-
-        projection.registerCallback(
-            object : MediaProjection.Callback() {
-
-                override fun onStop() {
-                    stopCapture()
-                }
-            },
             mainHandler
         )
     }
 
     private fun stopCapture() {
+        cleanup(stopProjection = true)
+    }
+
+    private fun cleanup(stopProjection: Boolean) {
+
+        if (isCleaning) return
+
+        isCleaning = true
+
+        val projection = mediaProjection
+        mediaProjection = null
 
         try {
             virtualDisplay?.release()
-            virtualDisplay = null
+        } catch (_: Exception) {
+        }
 
+        virtualDisplay = null
+
+        try {
             imageReader?.setOnImageAvailableListener(null, null)
             imageReader?.close()
-            imageReader = null
-
-            mediaProjection?.stop()
-            mediaProjection = null
-
         } catch (_: Exception) {
-            // Cleanup safely.
+        }
+
+        imageReader = null
+
+        if (stopProjection) {
+            try {
+                projection?.stop()
+            } catch (_: Exception) {
+            }
         }
 
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -213,8 +246,7 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
-        stopCapture()
+        cleanup(stopProjection = true)
         super.onDestroy()
     }
 }
-
