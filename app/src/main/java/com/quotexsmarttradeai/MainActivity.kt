@@ -24,12 +24,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var permissionText: TextView
     private lateinit var chartAnalysisText: TextView
+    private lateinit var signalAnalysisText: TextView
 
     private var pendingStart = false
 
@@ -90,9 +94,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         createDashboard()
         updatePermissionStatus()
         observeChartAnalysis()
+        observeSignalAnalysis()
     }
 
     private fun observeChartAnalysis() {
@@ -110,23 +116,103 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     val updated = state.lastUpdated?.let {
-                        "Last update: ${
-                            java.text.SimpleDateFormat(
-                                "HH:mm:ss",
-                                java.util.Locale.getDefault()
-                            ).format(java.util.Date(it))
-                        }"
+                        "Last update: ${formatTime(it)}"
                     } ?: "Waiting for first reading"
 
                     chartAnalysisText.text =
-                        "ANALYSIS STATUS\n\n" +
+                        "SCREEN TEXT READING\n\n" +
                         "${state.status}\n\n" +
-                        "Data quality: " +
-                        (if (state.isUsable) "PRELIMINARY / USABLE" else "NOT VERIFIED") +
-                        "\n\n$reasons\n\n$updated"
+                        "OCR status: " +
+                        (if (state.isUsable) {
+                            "PRELIMINARY ONLY"
+                        } else {
+                            "NOT VERIFIED"
+                        }) +
+                        "\n\n$reasons\n\n$updated\n\n" +
+                        "Note: OCR text is not verified OHLC candle data."
                 }
             }
         }
+    }
+
+    private fun observeSignalAnalysis() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                SignalAnalysisRepository.state.collect { state ->
+
+                    val signal = state.signal
+
+                    val signalText = if (
+                        state.isDataValid && signal != null
+                    ) {
+                        signal.direction.name
+                    } else {
+                        "WAIT - NO VERIFIED SIGNAL"
+                    }
+
+                    val indicatorText = if (
+                        state.isDataValid && signal != null
+                    ) {
+                        val indicators = signal.indicators
+
+                        "EMA 9: ${formatValue(indicators.ema9)}\n" +
+                        "EMA 21: ${formatValue(indicators.ema21)}\n" +
+                        "RSI 14: ${formatValue(indicators.rsi14)}\n" +
+                        "MACD: ${formatValue(indicators.macd)}\n" +
+                        "MACD Signal: ${formatValue(indicators.macdSignal)}"
+                    } else {
+                        "Indicators will appear after verified candle data is received."
+                    }
+
+                    val reasons = if (
+                        state.isDataValid &&
+                        signal != null &&
+                        signal.reasons.isNotEmpty()
+                    ) {
+                        signal.reasons.joinToString(
+                            separator = "\n• ",
+                            prefix = "• "
+                        )
+                    } else {
+                        "• ${state.status}"
+                    }
+
+                    val updated = state.lastUpdated?.let {
+                        formatTime(it)
+                    } ?: "Not updated"
+
+                    signalAnalysisText.text =
+                        "SIGNAL ENGINE STATUS\n\n" +
+                        "Timeframe: ${state.timeframe.label}\n" +
+                        "Candles received: ${state.candleCount}\n" +
+                        "Data validation: " +
+                        (if (state.isDataValid) "VALID" else "NOT VALIDATED") +
+                        "\n\nSIGNAL\n$signalText\n\n" +
+                        "ENGINE MESSAGE\n${state.status}\n\n" +
+                        "INDICATORS\n$indicatorText\n\n" +
+                        "ANALYSIS REASONS\n$reasons\n\n" +
+                        "Last update: $updated\n\n" +
+                        "No automatic trading. No guaranteed signals."
+                }
+            }
+        }
+    }
+
+    private fun formatValue(value: Double?): String {
+        return value?.let {
+            if (it.isFinite()) {
+                String.format(Locale.US, "%.5f", it)
+            } else {
+                "Unavailable"
+            }
+        } ?: "Unavailable"
+    }
+
+    private fun formatTime(timestamp: Long): String {
+        return SimpleDateFormat(
+            "HH:mm:ss",
+            Locale.getDefault()
+        ).format(Date(timestamp))
     }
 
     private fun createDashboard() {
@@ -169,7 +255,11 @@ class MainActivity : AppCompatActivity() {
         )
 
         chartAnalysisText = makeText(
-            "ANALYSIS STATUS\n\nWaiting for chart data..."
+            "SCREEN TEXT READING\n\nWaiting for chart data..."
+        )
+
+        signalAnalysisText = makeText(
+            "SIGNAL ENGINE STATUS\n\nWaiting for verified candle data..."
         )
 
         val startButton = makeButton(
@@ -223,7 +313,9 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "Screen reading stopped"
         }
 
-        val analysisTitle = makeHeading("LIVE CHART ANALYSIS")
+        val analysisTitle = makeHeading("SCREEN TEXT ANALYSIS")
+
+        val signalTitle = makeHeading("TECHNICAL SIGNAL ENGINE")
 
         val featureTitle = makeHeading("AI FEATURES")
 
@@ -233,9 +325,11 @@ class MainActivity : AppCompatActivity() {
             "• RSI 14 Indicator\n\n" +
             "• EMA 9 / EMA 21\n\n" +
             "• MACD Analysis\n\n" +
-            "• Support & Resistance\n\n" +
+            "• Support & Resistance - pending integration\n\n" +
+            "• Candlestick Patterns - pending integration\n\n" +
             "• BUY BIAS / SELL BIAS / WAIT\n\n" +
-            "• Signal History & Risk Information"
+            "• Signal History - pending integration\n\n" +
+            "• Outcome Tracker - pending integration"
         )
 
         val safetyTitle = makeHeading("SAFETY MODE")
@@ -246,7 +340,7 @@ class MainActivity : AppCompatActivity() {
             "No account control.\n\n" +
             "Screen sharing is controlled by Android. " +
             "Signals will only be shown when sufficient " +
-            "verified chart data is available."
+            "verified candle data is available."
         )
 
         content.addView(title)
@@ -266,6 +360,9 @@ class MainActivity : AppCompatActivity() {
 
         content.addView(analysisTitle)
         content.addView(chartAnalysisText)
+
+        content.addView(signalTitle)
+        content.addView(signalAnalysisText)
 
         content.addView(featureTitle)
         content.addView(features)
