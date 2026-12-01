@@ -1,3 +1,4 @@
+
 package com.quotexsmarttradeai
 
 import kotlin.math.abs
@@ -48,44 +49,36 @@ object SignalEngine {
 
     fun analyze(candles: List<Candle>): SignalResult {
 
-        val emptyIndicators = IndicatorSnapshot(
+        val empty = IndicatorSnapshot(
             null, null, null, null, null
         )
 
         if (candles.size < 35) {
-            return waitResult(
-                "At least 35 candles are required",
-                emptyIndicators
-            )
+            return waitResult("At least 35 candles are required", empty)
         }
 
         if (candles.any { !it.isValid() }) {
-            return waitResult(
-                "Invalid candle data detected",
-                emptyIndicators
-            )
+            return waitResult("Invalid candle data detected", empty)
         }
 
         val closes = candles.map { it.close }
 
         val ema9 = calculateEma(closes, 9)
         val ema21 = calculateEma(closes, 21)
-
         val rsi = calculateRsi(closes, 14)
 
         val macdSeries = calculateMacdSeries(closes)
         val macd = macdSeries.lastOrNull()
-
         val macdSignal = macdSeries
             .takeIf { it.size >= 9 }
             ?.let { calculateEma(it, 9) }
 
         val indicators = IndicatorSnapshot(
-            ema9 = ema9,
-            ema21 = ema21,
-            rsi14 = rsi,
-            macd = macd,
-            macdSignal = macdSignal
+            ema9,
+            ema21,
+            rsi,
+            macd,
+            macdSignal
         )
 
         if (
@@ -101,8 +94,6 @@ object SignalEngine {
             )
         }
 
-        val reasons = mutableListOf<String>()
-
         val bullish =
             ema9 > ema21 &&
             macd > macdSignal &&
@@ -116,24 +107,27 @@ object SignalEngine {
             rsi > 30.0
 
         val direction = when {
-            bullish -> {
-                reasons.add("EMA9 is above EMA21")
-                reasons.add("MACD is above signal line")
-                reasons.add("RSI indicates bullish momentum")
-                SignalDirection.BUY_BIAS
-            }
+            bullish -> SignalDirection.BUY_BIAS
+            bearish -> SignalDirection.SELL_BIAS
+            else -> SignalDirection.WAIT
+        }
 
-            bearish -> {
-                reasons.add("EMA9 is below EMA21")
-                reasons.add("MACD is below signal line")
-                reasons.add("RSI indicates bearish momentum")
-                SignalDirection.SELL_BIAS
-            }
+        val reasons = when (direction) {
+            SignalDirection.BUY_BIAS -> listOf(
+                "EMA9 is above EMA21",
+                "MACD is above signal line",
+                "RSI indicates bullish momentum"
+            )
 
-            else -> {
-                reasons.add("Indicators are not aligned")
-                SignalDirection.WAIT
-            }
+            SignalDirection.SELL_BIAS -> listOf(
+                "EMA9 is below EMA21",
+                "MACD is below signal line",
+                "RSI indicates bearish momentum"
+            )
+
+            SignalDirection.WAIT -> listOf(
+                "Indicators are not aligned"
+            )
         }
 
         return SignalResult(
@@ -152,11 +146,10 @@ object SignalEngine {
         if (period <= 0 || values.size < period) return null
 
         val multiplier = 2.0 / (period + 1.0)
-
         var ema = values.take(period).average()
 
         for (value in values.drop(period)) {
-            ema = (value - ema) * multiplier + ema
+            ema += (value - ema) * multiplier
         }
 
         return ema.takeIf { it.isFinite() }
@@ -183,7 +176,6 @@ object SignalEngine {
         var averageLoss = losses / period
 
         for (i in (period + 1) until closes.size) {
-
             val change = closes[i] - closes[i - 1]
 
             val gain = maxOf(change, 0.0)
@@ -210,34 +202,25 @@ object SignalEngine {
         closes: List<Double>
     ): List<Double> {
 
-        val ema12 = calculateEmaSeries(closes, 12)
-        val ema26 = calculateEmaSeries(closes, 26)
+        if (closes.size < 26) return emptyList()
 
-        if (ema12.size != ema26.size || ema12.isEmpty()) {
-            return emptyList()
+        val multiplier12 = 2.0 / 13.0
+        val multiplier26 = 2.0 / 27.0
+
+        var ema12 = closes.take(12).average()
+        var ema26 = closes.take(26).average()
+
+        for (i in 12 until 26) {
+            ema12 += (closes[i] - ema12) * multiplier12
         }
 
-        return ema12.indices.map {
-            ema12[it] - ema26[it]
-        }
-    }
+        val result = mutableListOf(ema12 - ema26)
 
-    private fun calculateEmaSeries(
-        values: List<Double>,
-        period: Int
-    ): List<Double> {
+        for (i in 26 until closes.size) {
+            ema12 += (closes[i] - ema12) * multiplier12
+            ema26 += (closes[i] - ema26) * multiplier26
 
-        if (values.size < period) return emptyList()
-
-        val multiplier = 2.0 / (period + 1.0)
-
-        var ema = values.take(period).average()
-
-        val result = mutableListOf(ema)
-
-        for (value in values.drop(period)) {
-            ema = (value - ema) * multiplier + ema
-            result.add(ema)
+            result.add(ema12 - ema26)
         }
 
         return result
@@ -256,4 +239,3 @@ object SignalEngine {
         )
     }
 }
-
