@@ -1,3 +1,4 @@
+
 package com.quotexsmarttradeai
 
 import android.Manifest
@@ -19,11 +20,16 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var permissionText: TextView
+    private lateinit var chartAnalysisText: TextView
 
     private var pendingStart = false
 
@@ -49,7 +55,6 @@ class MainActivity : AppCompatActivity() {
         ) { result ->
 
             if (result.resultCode == RESULT_OK && result.data != null) {
-
                 try {
                     val serviceIntent = Intent(
                         this,
@@ -70,8 +75,7 @@ class MainActivity : AppCompatActivity() {
                         serviceIntent
                     )
 
-                    statusText.text =
-                        "Screen capture starting..."
+                    statusText.text = "Screen capture starting..."
 
                 } catch (e: Exception) {
                     statusText.text =
@@ -88,6 +92,41 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         createDashboard()
         updatePermissionStatus()
+        observeChartAnalysis()
+    }
+
+    private fun observeChartAnalysis() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ChartAnalysisRepository.state.collect { state ->
+
+                    val reasons = if (state.reasons.isEmpty()) {
+                        "No additional information"
+                    } else {
+                        state.reasons.joinToString(
+                            separator = "\n• ",
+                            prefix = "• "
+                        )
+                    }
+
+                    val updated = state.lastUpdated?.let {
+                        "Last update: ${
+                            java.text.SimpleDateFormat(
+                                "HH:mm:ss",
+                                java.util.Locale.getDefault()
+                            ).format(java.util.Date(it))
+                        }"
+                    } ?: "Waiting for first reading"
+
+                    chartAnalysisText.text =
+                        "ANALYSIS STATUS\n\n" +
+                        "${state.status}\n\n" +
+                        "Data quality: " +
+                        (if (state.isUsable) "PRELIMINARY / USABLE" else "NOT VERIFIED") +
+                        "\n\n$reasons\n\n$updated"
+                }
+            }
+        }
     }
 
     private fun createDashboard() {
@@ -127,6 +166,10 @@ class MainActivity : AppCompatActivity() {
 
         permissionText = makeText(
             "Checking permissions..."
+        )
+
+        chartAnalysisText = makeText(
+            "ANALYSIS STATUS\n\nWaiting for chart data..."
         )
 
         val startButton = makeButton(
@@ -180,6 +223,8 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "Screen reading stopped"
         }
 
+        val analysisTitle = makeHeading("LIVE CHART ANALYSIS")
+
         val featureTitle = makeHeading("AI FEATURES")
 
         val features = makeText(
@@ -206,17 +251,25 @@ class MainActivity : AppCompatActivity() {
 
         content.addView(title)
         content.addView(subtitle)
+
         content.addView(makeHeading("ASSISTANT STATUS"))
         content.addView(statusText)
         content.addView(permissionText)
+
         content.addView(startButton)
         content.addView(stopButton)
+
         content.addView(captureTitle)
         content.addView(captureInfo)
         content.addView(startCaptureButton)
         content.addView(stopCaptureButton)
+
+        content.addView(analysisTitle)
+        content.addView(chartAnalysisText)
+
         content.addView(featureTitle)
         content.addView(features)
+
         content.addView(safetyTitle)
         content.addView(safety)
 
@@ -394,4 +447,3 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
-
