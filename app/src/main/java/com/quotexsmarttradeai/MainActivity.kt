@@ -1,240 +1,315 @@
 package com.quotexsmarttradeai
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
-import android.widget.*
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private val bg = 0xFF050B18.toInt()
-    private val cardBg = 0xFF10243A.toInt()
-    private val cyan = 0xFF00E5F0.toInt()
-    private val white = 0xFFFFFFFF.toInt()
-    private val muted = 0xFF9BB5C9.toInt()
+    private lateinit var statusText: TextView
+    private lateinit var permissionText: TextView
 
-    private lateinit var content: LinearLayout
-    private lateinit var tabs: List<TextView>
-    private var selectedTab = 0
+    private var pendingStart = false
+
+    private val overlayPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) {
+            if (pendingStart) {
+                checkPermissionsAndStart()
+            }
+        }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) {
+            startFloatingService()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createDashboard()
+        updatePermissionStatus()
+    }
 
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
+    private fun createDashboard() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
+            setPadding(20, 24, 20, 20)
+            setBackgroundColor(Color.rgb(7, 13, 27))
         }
 
-        val header = LinearLayout(this).apply {
+        val scrollView = ScrollView(this)
+
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(12))
         }
 
-        header.addView(text("◈ SMARTTRADE AI", 22f, cyan, true))
-        header.addView(text("QUOTEX EDITION  •  VERSION 1.0", 10f, muted))
-
-        root.addView(header)
-
-        val scroll = ScrollView(this)
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(16))
+        val title = TextView(this).apply {
+            text = "QUOTEX SMARTTRADE AI"
+            textSize = 23f
+            setTextColor(Color.rgb(0, 230, 220))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, 15, 0, 8)
         }
 
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            setBackgroundColor(0xFF0B1628.toInt())
+        val subtitle = TextView(this).apply {
+            text = "YOUR PERSONAL CHART ANALYSIS ASSISTANT"
+            textSize = 11f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 25)
         }
 
-        val names = listOf("AI HOME", "SCANNER", "CHART")
+        val statusTitle = makeHeading("ASSISTANT STATUS")
 
-        tabs = names.mapIndexed { index, name ->
-            val item = text(name, 11f, muted, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(8), dp(16), dp(8), dp(16))
-                setOnClickListener {
-                    selectedTab = index
-                    render()
-                }
-            }
+        statusText = makeText("AI Assistant is currently stopped")
 
-            nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
-            item
+        permissionText = makeText("Checking permissions...")
+
+        val startButton = makeButton(
+            "START AI ASSISTANT",
+            Color.rgb(0, 190, 180)
+        )
+
+        startButton.setOnClickListener {
+            pendingStart = true
+            checkPermissionsAndStart()
         }
 
-        root.addView(nav)
+        val stopButton = makeButton(
+            "STOP AI ASSISTANT",
+            Color.rgb(180, 55, 70)
+        )
+
+        stopButton.setOnClickListener {
+            pendingStart = false
+            stopFloatingService()
+        }
+
+        val featureTitle = makeHeading("AI FEATURES")
+
+        val features = makeText(
+            "• 1 Minute Chart Analysis\n\n" +
+            "• 5 Minute Chart Analysis\n\n" +
+            "• RSI 14 Indicator\n\n" +
+            "• EMA 9 / EMA 21\n\n" +
+            "• MACD Analysis\n\n" +
+            "• Support & Resistance\n\n" +
+            "• BUY BIAS / SELL BIAS / WAIT\n\n" +
+            "• Signal History & Risk Information"
+        )
+
+        val safetyTitle = makeHeading("SAFETY MODE")
+
+        val safety = makeText(
+            "READ-ONLY ADVISORY MODE\n\n" +
+            "This assistant does not place trades, " +
+            "does not access your Quotex login and " +
+            "does not control your account.\n\n" +
+            "Chart reading will require your permission. " +
+            "Signals will only be shown when sufficient " +
+            "verified chart data is available."
+        )
+
+        content.addView(title)
+        content.addView(subtitle)
+        content.addView(statusTitle)
+        content.addView(statusText)
+        content.addView(permissionText)
+        content.addView(startButton)
+        content.addView(stopButton)
+        content.addView(featureTitle)
+        content.addView(features)
+        content.addView(safetyTitle)
+        content.addView(safety)
+
+        scrollView.addView(content)
+        root.addView(
+            scrollView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
         setContentView(root)
-        render()
     }
 
-    private fun render() {
-        content.removeAllViews()
-
-        tabs.forEachIndexed { index, tab ->
-            tab.setTextColor(if (index == selectedTab) cyan else muted)
-        }
-
-        when (selectedTab) {
-            0 -> home()
-            1 -> scanner()
-            2 -> chart()
-        }
-    }
-
-    private fun home() {
-        content.addView(title("Welcome Trader", "Your AI trading companion"))
-
-        content.addView(panel {
-            addView(text("SYSTEM STATUS", 11f, muted, true))
-            addView(text("● READY FOR DEMO ANALYSIS", 15f, cyan, true))
-            addView(text("Quotex chart connection: Not connected", 12f, muted))
-        })
-
-        content.addView(title("SIGNAL DESK", "1 Minute + 5 Minute"))
-
-        content.addView(panel {
-            addView(text("CURRENT SIGNAL", 11f, cyan, true))
-            addView(text("WAIT", 25f, 0xFFFFD54F.toInt(), true))
-            addView(text("No verified chart data available", 12f, muted))
-            addView(text("Entry: —     Expiry: —", 13f, white, true))
-            addView(text("Signals will appear only after valid chart analysis.", 11f, muted))
-        })
-
-        content.addView(title("AI ASSISTANT", "SmartTradeAI Chat"))
-
-        content.addView(panel {
-            addView(text("Hello Trader! 👋", 17f, cyan, true))
-            addView(text(
-                "I am your Quotex demo analysis assistant. " +
-                "I can help review chart patterns and technical indicators.",
-                13f, white
-            ))
-            addView(text(
-                "Screen reading is not connected yet.",
-                11f, muted
-            ))
-        })
-
-        content.addView(disclaimer())
-    }
-
-    private fun scanner() {
-        content.addView(title("MARKET SCANNER", "Instrument selection"))
-
-        content.addView(panel {
-            addView(text("DATA SOURCE", 11f, muted, true))
-            addView(text("NOT CONNECTED", 16f, cyan, true))
-            addView(text("No live Quotex data is being claimed.", 12f, muted))
-        })
-
-        listOf(
-            "EUR/USD",
-            "GBP/USD",
-            "USD/JPY",
-            "AUD/USD",
-            "BTC/USD"
-        ).forEach { symbol ->
-
-            content.addView(panel {
-                addView(text(symbol, 16f, white, true))
-                addView(text("Awaiting chart data", 11f, muted))
-            })
-        }
-    }
-
-    private fun chart() {
-        content.addView(title("CHART ANALYSIS", "Technical analysis dashboard"))
-
-        content.addView(panel {
-            addView(text("TIMEFRAME", 11f, cyan, true))
-            addView(text("1 MINUTE       |       5 MINUTE", 15f, white, true))
-        })
-
-        content.addView(panel {
-            addView(text("CHART PREVIEW", 12f, cyan, true))
-            addView(text("CHART DATA NOT AVAILABLE", 18f, white, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(35), 0, dp(35))
-            })
-        })
-
-        content.addView(title("TECHNICAL INDICATORS", "Awaiting verified data"))
-
-        listOf("RSI", "EMA 9 / 21", "MACD", "SUPPORT", "RESISTANCE").forEach {
-            content.addView(panel {
-                addView(text("$it                         —", 14f, white, true))
-            })
-        }
-
-        content.addView(disclaimer())
-    }
-
-    private fun title(main: String, sub: String): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(3), dp(14), dp(3), dp(8))
-            addView(text(main, 19f, white, true))
-            addView(text(sub, 11f, muted))
-        }
-    }
-
-    private fun panel(block: LinearLayout.() -> Unit): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(15), dp(16), dp(15))
-            background = rounded(cardBg, cyan)
-            val params = LinearLayout.LayoutParams(-1, -2)
-            params.setMargins(0, dp(5), 0, dp(9))
-            layoutParams = params
-            block()
-        }
-    }
-
-    private fun text(
-        value: String,
-        size: Float,
-        color: Int,
-        bold: Boolean = false
-    ): TextView {
+    private fun makeHeading(value: String): TextView {
         return TextView(this).apply {
             text = value
-            textSize = size
-            setTextColor(color)
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            setPadding(0, dp(3), 0, dp(3))
+            textSize = 16f
+            setTextColor(Color.rgb(0, 230, 220))
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 22, 0, 10)
         }
     }
 
-    private fun disclaimer(): TextView {
-        return text(
-            "DEMO ANALYSIS ONLY • No automatic trading • No guaranteed signals",
-            10f, muted
-        )
+    private fun makeText(value: String): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(15, 15, 15, 15)
+            background = roundedBackground(
+                Color.rgb(19, 31, 52),
+                14
+            )
+        }
     }
 
-    private fun rounded(
+    private fun makeButton(
+        value: String,
+        color: Int
+    ): Button {
+        return Button(this).apply {
+            text = value
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = roundedBackground(color, 14)
+            isAllCaps = false
+
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+
+            params.setMargins(0, 12, 0, 5)
+            layoutParams = params
+        }
+    }
+
+    private fun roundedBackground(
         color: Int,
-        borderColor: Int
+        radius: Int
     ): GradientDrawable {
         return GradientDrawable().apply {
             setColor(color)
-            cornerRadius = dp(15).toFloat()
-            setStroke(dp(1), borderColor)
+            cornerRadius = radius.toFloat()
         }
     }
 
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+    private fun checkPermissionsAndStart() {
+
+        if (!Settings.canDrawOverlays(this)) {
+            statusText.text = "Overlay permission required"
+
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+
+            overlayPermissionLauncher.launch(intent)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= 33) {
+
+            val permission = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+
+            if (permission != PackageManager.PERMISSION_GRANTED) {
+                notificationPermissionLauncher.launch(
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+                return
+            }
+        }
+
+        startFloatingService()
+    }
+
+    private fun startFloatingService() {
+
+        if (!Settings.canDrawOverlays(this)) {
+            statusText.text = "Overlay permission is not enabled"
+            updatePermissionStatus()
+            return
+        }
+
+        try {
+            val intent = Intent(
+                this,
+                FloatingAssistantService::class.java
+            )
+
+            ContextCompat.startForegroundService(this, intent)
+
+            statusText.text = "Starting AI Assistant..."
+
+        } catch (e: Exception) {
+            statusText.text =
+                "Unable to start assistant: ${e.message}"
+        }
+
+        updatePermissionStatus()
+    }
+
+    private fun stopFloatingService() {
+
+        val intent = Intent(
+            this,
+            FloatingAssistantService::class.java
+        )
+
+        stopService(intent)
+
+        statusText.text = "AI Assistant stopped"
+        updatePermissionStatus()
+    }
+
+    private fun updatePermissionStatus() {
+
+        val overlay = Settings.canDrawOverlays(this)
+
+        val notification =
+            if (Build.VERSION.SDK_INT >= 33) {
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+
+        permissionText.text =
+            "Overlay Permission: " +
+            (if (overlay) "ON" else "OFF") +
+            "\nNotification Permission: " +
+            (if (notification) "ON" else "OFF")
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        if (::permissionText.isInitialized) {
+            updatePermissionStatus()
+        }
     }
 }
 
