@@ -1,3 +1,4 @@
+
 package com.quotexsmarttradeai
 
 import android.app.Notification
@@ -42,15 +43,14 @@ class ScreenCaptureService : Service() {
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
 
+    @Volatile
     private var isCleaning = false
+
     private var lastFrameTime = 0L
 
     private val isProcessing = AtomicBoolean(false)
 
     private lateinit var textRecognizer: ChartTextRecognizer
-
-    @Volatile
-    private var latestRecognizedText: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -65,9 +65,7 @@ class ScreenCaptureService : Service() {
             start()
         }
 
-        captureHandler = Handler(
-            captureThread!!.looper
-        )
+        captureHandler = Handler(captureThread!!.looper)
     }
 
     override fun onStartCommand(
@@ -92,12 +90,13 @@ class ScreenCaptureService : Service() {
         }
 
         if (resultCode == 0 || resultData == null) {
-            stopSelf()
+            stopCapture()
             return START_NOT_STICKY
         }
 
         try {
             isCleaning = false
+            ChartAnalysisRepository.reset()
 
             createNotificationChannel()
             startCaptureForeground()
@@ -138,7 +137,6 @@ class ScreenCaptureService : Service() {
     }
 
     private fun createNotificationChannel() {
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 
             val channel = NotificationChannel(
@@ -168,13 +166,11 @@ class ScreenCaptureService : Service() {
                 .build()
 
         if (Build.VERSION.SDK_INT >= 29) {
-
             startForeground(
                 NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             )
-
         } else {
             startForeground(
                 NOTIFICATION_ID,
@@ -228,18 +224,17 @@ class ScreenCaptureService : Service() {
 
     private fun processLatestFrame(reader: ImageReader) {
 
+        if (isCleaning) return
+
         val now = SystemClock.elapsedRealtime()
 
-        // Process at most one frame per second.
         if (now - lastFrameTime < 1000L) {
-            val skipped = reader.acquireLatestImage()
-            skipped?.close()
+            reader.acquireLatestImage()?.close()
             return
         }
 
         if (!isProcessing.compareAndSet(false, true)) {
-            val skipped = reader.acquireLatestImage()
-            skipped?.close()
+            reader.acquireLatestImage()?.close()
             return
         }
 
@@ -273,31 +268,81 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        textRecognizer.recognize(
-            frameBitmap,
+        try {
+            textRecognizer.recognize(
+                frameBitmap,
 
-            onSuccess = { recognizedText ->
+                onSuccess = { recognizedText ->
 
-                latestRecognizedText = recognizedText
+                    try {
+                        if (!isCleaning) {
+                            val parsedData =
+                                ChartDataParser.parse(recognizedText)
 
-                // Do not write screen text into logs.
-                Log.d(
-                    TAG,
-                    "OCR completed. Characters: ${recognizedText.length}"
-                )
+                            val quality =
+                                ChartDataQualityChecker.check(parsedData)
 
+                            ChartAnalysisRepository.publish(
+                                isUsable = quality.isUsable,
+                                status = quality.status,
+                                reasons = quality.reasons
+                            )
+
+                            Log.d(
+                                TAG,
+                                "OCR analyzed. Usable: ${quality.isUsable}"
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Chart analysis failed", e)
+
+                        if (!isCleaning) {
+                            ChartAnalysisRepository.publish(
+                                isUsable = false,
+                                status = "WAIT - ANALYSIS ERROR",
+                                reasons = listOf(
+                                    "Could not analyze recognized chart text"
+                                )
+                            )
+                        }
+                    } finally {
+                        if (!frameBitmap.isRecycled) {
+                            frameBitmap.recycle()
+                        }
+                        isProcessing.set(false)
+                    }
+                },
+
+                onError = { exception ->
+
+                    Log.e(TAG, "OCR failed", exception)
+
+                    if (!isCleaning) {
+                        ChartAnalysisRepository.publish(
+                            isUsable = false,
+                            status = "WAIT - OCR ERROR",
+                            reasons = listOf(
+                                "Could not read the current screen"
+                            )
+                        )
+                    }
+
+                    if (!frameBitmap.isRecycled) {
+                        frameBitmap.recycle()
+                    }
+
+                    isProcessing.set(false)
+                }
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "OCR request failed", e)
+
+            if (!frameBitmap.isRecycled) {
                 frameBitmap.recycle()
-                isProcessing.set(false)
-            },
-
-            onError = { exception ->
-
-                Log.e(TAG, "OCR failed", exception)
-
-                frameBitmap.recycle()
-                isProcessing.set(false)
             }
-        )
+
+            isProcessing.set(false)
+        }
     }
 
     private fun imageToBitmap(image: Image): Bitmap {
@@ -348,6 +393,8 @@ class ScreenCaptureService : Service() {
 
         isCleaning = true
 
+        ChartAnalysisRepository.reset()
+
         val projection = mediaProjection
         mediaProjection = null
 
@@ -393,4 +440,3 @@ class ScreenCaptureService : Service() {
         super.onDestroy()
     }
 }
-
