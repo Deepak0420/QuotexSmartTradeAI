@@ -62,7 +62,6 @@ class CandleDataManager(
             )
         }
 
-        // Verify timeframe alignment.
         if (newCandles.any {
                 it.timestamp % timeframe.durationMillis != 0L
             }
@@ -73,18 +72,33 @@ class CandleDataManager(
             )
         }
 
-        val sorted = newCandles.sortedBy {
-            it.timestamp
+        // Reject duplicate or out-of-order input.
+        for (i in 1 until newCandles.size) {
+
+            val previous = newCandles[i - 1]
+            val current = newCandles[i]
+
+            if (current.timestamp <= previous.timestamp) {
+                return result(
+                    false,
+                    "Duplicate or out-of-order timestamps in batch"
+                )
+            }
         }
 
-        for (i in 1 until sorted.size) {
+        // Validate continuity inside the incoming batch.
+        for (i in 1 until newCandles.size) {
+
+            val previous = newCandles[i - 1]
+            val current = newCandles[i]
+
             if (
-                sorted[i].timestamp ==
-                sorted[i - 1].timestamp
+                current.timestamp - previous.timestamp !=
+                timeframe.durationMillis
             ) {
                 return result(
                     false,
-                    "Duplicate timestamps in batch"
+                    "Missing candle detected inside incoming batch"
                 )
             }
         }
@@ -95,9 +109,10 @@ class CandleDataManager(
                 "Unsupported timeframe"
             )
 
+        // Work on a copy so rejected data cannot partially modify storage.
         val workingCopy = current.toMutableList()
 
-        for (candle in sorted) {
+        for (candle in newCandles) {
 
             val existingIndex = workingCopy.indexOfFirst {
                 it.timestamp == candle.timestamp
@@ -122,6 +137,7 @@ class CandleDataManager(
             workingCopy.add(candle)
         }
 
+        // Validate the complete stored series before committing.
         for (i in 1 until workingCopy.size) {
 
             val previous = workingCopy[i - 1]
@@ -130,18 +146,18 @@ class CandleDataManager(
             if (next.timestamp <= previous.timestamp) {
                 return result(
                     false,
-                    "Candle timestamp ordering failed",
+                    "Candle timestamp ordering failed. No changes saved.",
                     current.size
                 )
             }
 
             if (
-                previous.timestamp % timeframe.durationMillis != 0L ||
-                next.timestamp % timeframe.durationMillis != 0L
+                next.timestamp - previous.timestamp !=
+                timeframe.durationMillis
             ) {
                 return result(
                     false,
-                    "Stored candle timeframe validation failed",
+                    "Missing candle interval detected. No changes saved.",
                     current.size
                 )
             }
@@ -151,7 +167,7 @@ class CandleDataManager(
             workingCopy.removeAt(0)
         }
 
-        // Commit only after all checks pass.
+        // Commit only after every validation succeeds.
         current.clear()
         current.addAll(workingCopy)
 
