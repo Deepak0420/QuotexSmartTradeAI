@@ -7,17 +7,22 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ScreenCaptureService : Service() {
 
@@ -27,17 +32,43 @@ class ScreenCaptureService : Service() {
 
         private const val CHANNEL_ID = "quotex_screen_capture"
         private const val NOTIFICATION_ID = 2001
+        private const val TAG = "QuotexScreenCapture"
     }
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
 
     private var isCleaning = false
+    private var lastFrameTime = 0L
+
+    private val isProcessing = AtomicBoolean(false)
+
+    private lateinit var textRecognizer: ChartTextRecognizer
+
+    @Volatile
+    private var latestRecognizedText: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+
+        textRecognizer = ChartTextRecognizer()
+
+        captureThread = HandlerThread(
+            "QuotexCaptureThread"
+        ).apply {
+            start()
+        }
+
+        captureHandler = Handler(
+            captureThread!!.looper
+        )
+    }
 
     override fun onStartCommand(
         intent: Intent?,
@@ -87,19 +118,19 @@ class ScreenCaptureService : Service() {
 
             mediaProjection = projection
 
-            // Register callback BEFORE creating VirtualDisplay.
             projection.registerCallback(
                 object : MediaProjection.Callback() {
                     override fun onStop() {
                         cleanup(stopProjection = false)
                     }
                 },
-                mainHandler
+                captureHandler
             )
 
             startScreenCapture()
 
         } catch (e: Exception) {
+            Log.e(TAG, "Capture start failed", e)
             stopCapture()
         }
 
@@ -130,7 +161,7 @@ class ScreenCaptureService : Service() {
             NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Quotex SmartTradeAI")
                 .setContentText(
-                    "Authorized chart screen capture is active"
+                    "Authorized chart screen reading is active"
                 )
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true)
@@ -177,21 +208,10 @@ class ScreenCaptureService : Service() {
         imageReader = reader
 
         reader.setOnImageAvailableListener(
-            { imageReader ->
-
-                try {
-                    val image = imageReader.acquireLatestImage()
-
-                    // A frame has arrived.
-                    // OCR will be connected in a later step.
-                    image?.close()
-
-                } catch (_: Exception) {
-                    // Ignore individual frame errors.
-                }
-
+            { source ->
+                processLatestFrame(source)
             },
-            mainHandler
+            captureHandler
         )
 
         virtualDisplay = projection.createVirtualDisplay(
@@ -202,8 +222,120 @@ class ScreenCaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,
             null,
-            mainHandler
+            captureHandler
         )
+    }
+
+    private fun processLatestFrame(reader: ImageReader) {
+
+        val now = SystemClock.elapsedRealtime()
+
+        // Process at most one frame per second.
+        if (now - lastFrameTime < 1000L) {
+            val skipped = reader.acquireLatestImage()
+            skipped?.close()
+            return
+        }
+
+        if (!isProcessing.compareAndSet(false, true)) {
+            val skipped = reader.acquireLatestImage()
+            skipped?.close()
+            return
+        }
+
+        lastFrameTime = now
+
+        var image: Image? = null
+        var bitmap: Bitmap? = null
+
+        try {
+            image = reader.acquireLatestImage()
+
+            if (image == null) {
+                isProcessing.set(false)
+                return
+            }
+
+            bitmap = imageToBitmap(image)
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Frame conversion failed", e)
+            isProcessing.set(false)
+
+        } finally {
+            image?.close()
+        }
+
+        val frameBitmap = bitmap
+
+        if (frameBitmap == null) {
+            isProcessing.set(false)
+            return
+        }
+
+        textRecognizer.recognize(
+            frameBitmap,
+
+            onSuccess = { recognizedText ->
+
+                latestRecognizedText = recognizedText
+
+                // Do not write screen text into logs.
+                Log.d(
+                    TAG,
+                    "OCR completed. Characters: ${recognizedText.length}"
+                )
+
+                frameBitmap.recycle()
+                isProcessing.set(false)
+            },
+
+            onError = { exception ->
+
+                Log.e(TAG, "OCR failed", exception)
+
+                frameBitmap.recycle()
+                isProcessing.set(false)
+            }
+        )
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap {
+
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+
+        val width = image.width
+        val height = image.height
+
+        val paddedWidth = rowStride / pixelStride
+
+        val paddedBitmap = Bitmap.createBitmap(
+            paddedWidth,
+            height,
+            Bitmap.Config.ARGB_8888
+        )
+
+        buffer.rewind()
+        paddedBitmap.copyPixelsFromBuffer(buffer)
+
+        return if (paddedWidth == width) {
+            paddedBitmap
+        } else {
+            val cropped = Bitmap.createBitmap(
+                paddedBitmap,
+                0,
+                0,
+                width,
+                height
+            )
+
+            paddedBitmap.recycle()
+            cropped
+        }
     }
 
     private fun stopCapture() {
@@ -246,7 +378,19 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+
         cleanup(stopProjection = true)
+
+        try {
+            textRecognizer.close()
+        } catch (_: Exception) {
+        }
+
+        captureThread?.quitSafely()
+        captureThread = null
+        captureHandler = null
+
         super.onDestroy()
     }
 }
+
