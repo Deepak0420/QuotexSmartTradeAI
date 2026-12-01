@@ -29,8 +29,8 @@ class CandleDataManager(
             "At least 35 candle slots are required"
         }
 
-        ChartTimeframe.values().forEach { timeframe ->
-            candles[timeframe] = mutableListOf()
+        ChartTimeframe.values().forEach {
+            candles[it] = mutableListOf()
         }
     }
 
@@ -49,10 +49,7 @@ class CandleDataManager(
     ): CandleBatchResult {
 
         if (newCandles.isEmpty()) {
-            return result(
-                false,
-                "No candle data received"
-            )
+            return result(false, "No candle data received")
         }
 
         if (newCandles.any {
@@ -62,6 +59,17 @@ class CandleDataManager(
             return result(
                 false,
                 "Batch contains invalid candles"
+            )
+        }
+
+        // Verify timeframe alignment.
+        if (newCandles.any {
+                it.timestamp % timeframe.durationMillis != 0L
+            }
+        ) {
+            return result(
+                false,
+                "Candle timestamp does not match ${timeframe.label} interval"
             )
         }
 
@@ -87,8 +95,6 @@ class CandleDataManager(
                 "Unsupported timeframe"
             )
 
-        // Work on a temporary copy.
-        // Original data will not change unless the full batch succeeds.
         val workingCopy = current.toMutableList()
 
         for (candle in sorted) {
@@ -98,7 +104,6 @@ class CandleDataManager(
             }
 
             if (existingIndex >= 0) {
-                // Update an existing candle safely.
                 workingCopy[existingIndex] = candle
                 continue
             }
@@ -117,32 +122,42 @@ class CandleDataManager(
             workingCopy.add(candle)
         }
 
-        // Verify strict timestamp ordering before committing.
         for (i in 1 until workingCopy.size) {
-            if (
-                workingCopy[i].timestamp <=
-                workingCopy[i - 1].timestamp
-            ) {
+
+            val previous = workingCopy[i - 1]
+            val next = workingCopy[i]
+
+            if (next.timestamp <= previous.timestamp) {
                 return result(
                     false,
                     "Candle timestamp ordering failed",
                     current.size
                 )
             }
+
+            if (
+                previous.timestamp % timeframe.durationMillis != 0L ||
+                next.timestamp % timeframe.durationMillis != 0L
+            ) {
+                return result(
+                    false,
+                    "Stored candle timeframe validation failed",
+                    current.size
+                )
+            }
         }
 
-        // Keep only the newest candles.
         while (workingCopy.size > maximumCandles) {
             workingCopy.removeAt(0)
         }
 
-        // Commit the complete batch in one operation.
+        // Commit only after all checks pass.
         current.clear()
         current.addAll(workingCopy)
 
         return result(
             true,
-            "Complete batch accepted",
+            "Validated ${timeframe.label} candle batch accepted",
             current.size
         )
     }
@@ -188,7 +203,6 @@ class CandleDataManager(
         message: String,
         count: Int = 0
     ): CandleBatchResult {
-
         return CandleBatchResult(
             accepted = accepted,
             message = message,
