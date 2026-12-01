@@ -1,3 +1,4 @@
+
 package com.quotexsmarttradeai
 
 enum class ChartTimeframe(
@@ -38,62 +39,7 @@ class CandleDataManager(
         timeframe: ChartTimeframe,
         candle: Candle
     ): CandleBatchResult {
-
-        if (!candle.isValid()) {
-            return result(
-                false,
-                "Invalid OHLC candle"
-            )
-        }
-
-        if (candle.timestamp <= 0L) {
-            return result(
-                false,
-                "Candle timestamp is missing"
-            )
-        }
-
-        val list = candles[timeframe] ?: return result(
-            false,
-            "Unsupported timeframe"
-        )
-
-        val existingIndex = list.indexOfFirst {
-            it.timestamp == candle.timestamp
-        }
-
-        if (existingIndex >= 0) {
-            list[existingIndex] = candle
-
-            return result(
-                true,
-                "Existing candle updated",
-                list.size
-            )
-        }
-
-        if (
-            list.isNotEmpty() &&
-            candle.timestamp < list.last().timestamp
-        ) {
-            return result(
-                false,
-                "Out-of-order candle rejected",
-                list.size
-            )
-        }
-
-        list.add(candle)
-
-        while (list.size > maximumCandles) {
-            list.removeAt(0)
-        }
-
-        return result(
-            true,
-            "Candle accepted",
-            list.size
-        )
+        return addCandles(timeframe, listOf(candle))
     }
 
     @Synchronized
@@ -109,7 +55,10 @@ class CandleDataManager(
             )
         }
 
-        if (newCandles.any { !it.isValid() || it.timestamp <= 0L }) {
+        if (newCandles.any {
+                !it.isValid() || it.timestamp <= 0L
+            }
+        ) {
             return result(
                 false,
                 "Batch contains invalid candles"
@@ -121,7 +70,10 @@ class CandleDataManager(
         }
 
         for (i in 1 until sorted.size) {
-            if (sorted[i].timestamp == sorted[i - 1].timestamp) {
+            if (
+                sorted[i].timestamp ==
+                sorted[i - 1].timestamp
+            ) {
                 return result(
                     false,
                     "Duplicate timestamps in batch"
@@ -129,30 +81,69 @@ class CandleDataManager(
             }
         }
 
-        var acceptedCount = 0
+        val current = candles[timeframe]
+            ?: return result(
+                false,
+                "Unsupported timeframe"
+            )
+
+        // Work on a temporary copy.
+        // Original data will not change unless the full batch succeeds.
+        val workingCopy = current.toMutableList()
 
         for (candle in sorted) {
 
-            val response = addCandle(
-                timeframe,
-                candle
-            )
+            val existingIndex = workingCopy.indexOfFirst {
+                it.timestamp == candle.timestamp
+            }
 
-            if (!response.accepted) {
+            if (existingIndex >= 0) {
+                // Update an existing candle safely.
+                workingCopy[existingIndex] = candle
+                continue
+            }
+
+            if (
+                workingCopy.isNotEmpty() &&
+                candle.timestamp < workingCopy.last().timestamp
+            ) {
                 return result(
                     false,
-                    response.message,
-                    acceptedCount
+                    "Out-of-order candle rejected. No changes saved.",
+                    current.size
                 )
             }
 
-            acceptedCount++
+            workingCopy.add(candle)
         }
+
+        // Verify strict timestamp ordering before committing.
+        for (i in 1 until workingCopy.size) {
+            if (
+                workingCopy[i].timestamp <=
+                workingCopy[i - 1].timestamp
+            ) {
+                return result(
+                    false,
+                    "Candle timestamp ordering failed",
+                    current.size
+                )
+            }
+        }
+
+        // Keep only the newest candles.
+        while (workingCopy.size > maximumCandles) {
+            workingCopy.removeAt(0)
+        }
+
+        // Commit the complete batch in one operation.
+        current.clear()
+        current.addAll(workingCopy)
 
         return result(
             true,
-            "Batch accepted",
-            acceptedCount
+            "Complete batch accepted",
+            current.size
         )
     }
 
@@ -160,7 +151,6 @@ class CandleDataManager(
     fun getCandles(
         timeframe: ChartTimeframe
     ): List<Candle> {
-
         return candles[timeframe]?.toList()
             ?: emptyList()
     }
@@ -169,7 +159,6 @@ class CandleDataManager(
     fun getLatestCandle(
         timeframe: ChartTimeframe
     ): Candle? {
-
         return candles[timeframe]?.lastOrNull()
     }
 
@@ -189,8 +178,9 @@ class CandleDataManager(
     fun hasEnoughData(
         timeframe: ChartTimeframe
     ): Boolean {
-
-        return getCandles(timeframe).size >= 35
+        return candles[timeframe]?.size?.let {
+            it >= 35
+        } ?: false
     }
 
     private fun result(
@@ -206,4 +196,3 @@ class CandleDataManager(
         )
     }
 }
-
