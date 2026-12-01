@@ -1,18 +1,17 @@
 package com.quotexsmarttradeai
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -42,6 +41,47 @@ class MainActivity : AppCompatActivity() {
             ActivityResultContracts.RequestPermission()
         ) {
             startFloatingService()
+        }
+
+    private val screenCaptureLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+
+            if (result.resultCode == RESULT_OK && result.data != null) {
+
+                try {
+                    val serviceIntent = Intent(
+                        this,
+                        ScreenCaptureService::class.java
+                    ).apply {
+                        putExtra(
+                            ScreenCaptureService.EXTRA_RESULT_CODE,
+                            result.resultCode
+                        )
+                        putExtra(
+                            ScreenCaptureService.EXTRA_RESULT_DATA,
+                            result.data
+                        )
+                    }
+
+                    ContextCompat.startForegroundService(
+                        this,
+                        serviceIntent
+                    )
+
+                    statusText.text =
+                        "Screen capture starting..."
+
+                } catch (e: Exception) {
+                    statusText.text =
+                        "Screen capture error: ${e.message}"
+                }
+
+            } else {
+                statusText.text =
+                    "Screen capture permission was not granted"
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,11 +121,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 25)
         }
 
-        val statusTitle = makeHeading("ASSISTANT STATUS")
+        statusText = makeText(
+            "AI Assistant is currently stopped"
+        )
 
-        statusText = makeText("AI Assistant is currently stopped")
-
-        permissionText = makeText("Checking permissions...")
+        permissionText = makeText(
+            "Checking permissions..."
+        )
 
         val startButton = makeButton(
             "START AI ASSISTANT",
@@ -104,7 +146,38 @@ class MainActivity : AppCompatActivity() {
 
         stopButton.setOnClickListener {
             pendingStart = false
-            stopFloatingService()
+            stopService(
+                Intent(this, FloatingAssistantService::class.java)
+            )
+            statusText.text = "AI Assistant stopped"
+        }
+
+        val captureTitle = makeHeading("SCREEN READING")
+
+        val captureInfo = makeText(
+            "Read the visible Quotex chart only after " +
+            "you approve Android screen sharing."
+        )
+
+        val startCaptureButton = makeButton(
+            "START SCREEN READING",
+            Color.rgb(0, 135, 190)
+        )
+
+        startCaptureButton.setOnClickListener {
+            requestScreenCapture()
+        }
+
+        val stopCaptureButton = makeButton(
+            "STOP SCREEN READING",
+            Color.rgb(180, 55, 70)
+        )
+
+        stopCaptureButton.setOnClickListener {
+            stopService(
+                Intent(this, ScreenCaptureService::class.java)
+            )
+            statusText.text = "Screen reading stopped"
         }
 
         val featureTitle = makeHeading("AI FEATURES")
@@ -124,27 +197,31 @@ class MainActivity : AppCompatActivity() {
 
         val safety = makeText(
             "READ-ONLY ADVISORY MODE\n\n" +
-            "This assistant does not place trades, " +
-            "does not access your Quotex login and " +
-            "does not control your account.\n\n" +
-            "Chart reading will require your permission. " +
+            "No automatic trades. No Quotex login access. " +
+            "No account control.\n\n" +
+            "Screen sharing is controlled by Android. " +
             "Signals will only be shown when sufficient " +
             "verified chart data is available."
         )
 
         content.addView(title)
         content.addView(subtitle)
-        content.addView(statusTitle)
+        content.addView(makeHeading("ASSISTANT STATUS"))
         content.addView(statusText)
         content.addView(permissionText)
         content.addView(startButton)
         content.addView(stopButton)
+        content.addView(captureTitle)
+        content.addView(captureInfo)
+        content.addView(startCaptureButton)
+        content.addView(stopCaptureButton)
         content.addView(featureTitle)
         content.addView(features)
         content.addView(safetyTitle)
         content.addView(safety)
 
         scrollView.addView(content)
+
         root.addView(
             scrollView,
             LinearLayout.LayoutParams(
@@ -215,6 +292,7 @@ class MainActivity : AppCompatActivity() {
     private fun checkPermissionsAndStart() {
 
         if (!Settings.canDrawOverlays(this)) {
+
             statusText.text = "Overlay permission required"
 
             val intent = Intent(
@@ -270,17 +348,21 @@ class MainActivity : AppCompatActivity() {
         updatePermissionStatus()
     }
 
-    private fun stopFloatingService() {
+    private fun requestScreenCapture() {
 
-        val intent = Intent(
-            this,
-            FloatingAssistantService::class.java
-        )
+        try {
+            val manager = getSystemService(
+                MEDIA_PROJECTION_SERVICE
+            ) as MediaProjectionManager
 
-        stopService(intent)
+            screenCaptureLauncher.launch(
+                manager.createScreenCaptureIntent()
+            )
 
-        statusText.text = "AI Assistant stopped"
-        updatePermissionStatus()
+        } catch (e: Exception) {
+            statusText.text =
+                "Unable to request screen capture: ${e.message}"
+        }
     }
 
     private fun updatePermissionStatus() {
