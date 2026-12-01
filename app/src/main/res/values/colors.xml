@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <color name="primary">#00E5F0</color>
+    <color name="primary_dark">#00A9B5</color>
+    <color name="accent">#00FFD5</color>
+
+    <color name="background">#050B18</color>
+    <color name="surface">#0B1628</color>
+    <color name="surface_card">#10243A</color>
+
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#9BB5C9</color>
+
+    <color name="buy_green">#00E676</color>
+    <color name="sell_red">#FF4569</color>
+    <color name="wait_yellow">#FFD54F</color>
+
+    <color name="border_cyan">#15566B</color>
+    <color name="black">#000000</color>
+
+</resources>
+
