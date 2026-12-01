@@ -1,3 +1,4 @@
+
 package com.quotexsmarttradeai
 
 import android.app.Notification
@@ -19,6 +20,11 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import android.provider.Settings
 import android.content.pm.ServiceInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class FloatingAssistantService : Service() {
 
@@ -29,9 +35,18 @@ class FloatingAssistantService : Service() {
     }
 
     private lateinit var wm: WindowManager
+
     private var bubble: TextView? = null
     private var panel: LinearLayout? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
+
+    private var statusLabel: TextView? = null
+    private var qualityLabel: TextView? = null
+    private var reasonsLabel: TextView? = null
+    private var updatedLabel: TextView? = null
+
+    private val serviceScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val cyan = 0xFF00E5F0.toInt()
     private val white = 0xFFFFFFFF.toInt()
@@ -60,10 +75,8 @@ class FloatingAssistantService : Service() {
                 description = "Floating chart analysis assistant"
             }
 
-            val manager =
-                getSystemService(NotificationManager::class.java)
-
-            manager.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
         }
     }
 
@@ -78,7 +91,10 @@ class FloatingAssistantService : Service() {
                 PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopIntent = Intent(this, FloatingAssistantService::class.java).apply {
+        val stopIntent = Intent(
+            this,
+            FloatingAssistantService::class.java
+        ).apply {
             action = ACTION_STOP
         }
 
@@ -123,7 +139,46 @@ class FloatingAssistantService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        observeChartAnalysis()
+    }
+
+    private fun observeChartAnalysis() {
+        serviceScope.launch {
+            ChartAnalysisRepository.state.collect { state ->
+
+                statusLabel?.text = state.status
+
+                qualityLabel?.text =
+                    if (state.isUsable) {
+                        "DATA QUALITY: PRELIMINARY"
+                    } else {
+                        "DATA QUALITY: NOT VERIFIED"
+                    }
+
+                reasonsLabel?.text =
+                    if (state.reasons.isEmpty()) {
+                        "No additional information"
+                    } else {
+                        state.reasons.joinToString(
+                            separator = "\n• ",
+                            prefix = "• "
+                        )
+                    }
+
+                updatedLabel?.text =
+                    state.lastUpdated?.let {
+                        "Updated: ${
+                            java.text.SimpleDateFormat(
+                                "HH:mm:ss",
+                                java.util.Locale.getDefault()
+                            ).format(java.util.Date(it))
+                        }"
+                    } ?: "Waiting for chart reading"
+            }
+        }
     }
 
     override fun onStartCommand(
@@ -182,60 +237,66 @@ class FloatingAssistantService : Service() {
         bubble = b
         bubbleParams = params
 
-        b.setOnTouchListener(object :
-            android.view.View.OnTouchListener {
+        b.setOnTouchListener(
+            object : android.view.View.OnTouchListener {
 
-            private var startX = 0
-            private var startY = 0
-            private var downX = 0f
-            private var downY = 0f
-            private var moved = false
+                private var startX = 0
+                private var startY = 0
+                private var downX = 0f
+                private var downY = 0f
+                private var moved = false
 
-            override fun onTouch(
-                view: android.view.View,
-                event: MotionEvent
-            ): Boolean {
+                override fun onTouch(
+                    view: android.view.View,
+                    event: MotionEvent
+                ): Boolean {
 
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        startX = params.x
-                        startY = params.y
-                        downX = event.rawX
-                        downY = event.rawY
-                        moved = false
-                        return true
-                    }
-
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - downX).toInt()
-                        val dy = (event.rawY - downY).toInt()
-
-                        if (kotlin.math.abs(dx) > dp(5) ||
-                            kotlin.math.abs(dy) > dp(5)) {
-                            moved = true
+                    when (event.action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            startX = params.x
+                            startY = params.y
+                            downX = event.rawX
+                            downY = event.rawY
+                            moved = false
+                            return true
                         }
 
-                        params.x = (startX - dx).coerceAtLeast(0)
-                        params.y = startY + dy
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx =
+                                (event.rawX - downX).toInt()
+                            val dy =
+                                (event.rawY - downY).toInt()
 
-                        try {
-                            wm.updateViewLayout(view, params)
-                        } catch (_: Exception) {}
+                            if (
+                                kotlin.math.abs(dx) > dp(5) ||
+                                kotlin.math.abs(dy) > dp(5)
+                            ) {
+                                moved = true
+                            }
 
-                        return true
-                    }
+                            params.x =
+                                (startX - dx).coerceAtLeast(0)
+                            params.y = startY + dy
 
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) {
-                            togglePanel()
+                            try {
+                                wm.updateViewLayout(view, params)
+                            } catch (_: Exception) {}
+
+                            return true
                         }
-                        return true
+
+                        MotionEvent.ACTION_UP -> {
+                            if (!moved) {
+                                togglePanel()
+                            }
+                            return true
+                        }
                     }
+
+                    return false
                 }
-
-                return false
             }
-        })
+        )
 
         try {
             wm.addView(b, params)
@@ -264,35 +325,60 @@ class FloatingAssistantService : Service() {
         )
 
         box.addView(
-            label("QUOTEX DEMO ASSISTANT", 10f, muted, true)
+            label("QUOTEX CHART ASSISTANT", 10f, muted, true)
         )
 
         box.addView(
-            label("SYSTEM STATUS: READY", 12f, cyan, true)
+            label("LIVE ANALYSIS STATUS", 12f, cyan, true)
+        )
+
+        statusLabel = label(
+            "WAITING FOR CHART DATA",
+            18f,
+            yellow,
+            true
+        )
+        box.addView(statusLabel)
+
+        qualityLabel = label(
+            "DATA QUALITY: NOT VERIFIED",
+            11f,
+            muted,
+            true
+        )
+        box.addView(qualityLabel)
+
+        box.addView(
+            label("VALIDATION DETAILS", 11f, cyan, true)
+        )
+
+        reasonsLabel = label(
+            "Waiting for chart reading",
+            11f,
+            white,
+            false
+        )
+        box.addView(reasonsLabel)
+
+        updatedLabel = label(
+            "Waiting for chart reading",
+            10f,
+            muted,
+            false
+        )
+        box.addView(updatedLabel)
+
+        box.addView(
+            label("TIMEFRAME: 1m + 5m planned", 11f, cyan, true)
         )
 
         box.addView(
-            label("CURRENT SIGNAL", 11f, muted, true)
-        )
-
-        box.addView(
-            label("WAIT", 25f, yellow, true)
-        )
-
-        box.addView(
-            label("Waiting for verified chart data.", 12f, white, false)
-        )
-
-        box.addView(
-            label("TIMEFRAME: 1m + 5m", 12f, cyan, true)
-        )
-
-        box.addView(
-            label("Screen reading: Not connected", 11f, muted, false)
-        )
-
-        box.addView(
-            label("No automatic trading.", 11f, muted, false)
+            label(
+                "No automatic trading. Advisory only.",
+                11f,
+                muted,
+                false
+            )
         )
 
         box.addView(
@@ -318,8 +404,30 @@ class FloatingAssistantService : Service() {
                     x = dp(12)
                 }
             )
+
+            val current = ChartAnalysisRepository.state.value
+
+            statusLabel?.text = current.status
+
+            qualityLabel?.text =
+                if (current.isUsable) {
+                    "DATA QUALITY: PRELIMINARY"
+                } else {
+                    "DATA QUALITY: NOT VERIFIED"
+                }
+
+            reasonsLabel?.text =
+                current.reasons.joinToString(
+                    separator = "\n• ",
+                    prefix = "• "
+                )
+
         } catch (_: Exception) {
             panel = null
+            statusLabel = null
+            qualityLabel = null
+            reasonsLabel = null
+            updatedLabel = null
         }
     }
 
@@ -329,7 +437,12 @@ class FloatingAssistantService : Service() {
                 wm.removeView(it)
             } catch (_: Exception) {}
         }
+
         panel = null
+        statusLabel = null
+        qualityLabel = null
+        reasonsLabel = null
+        updatedLabel = null
     }
 
     private fun label(
@@ -342,7 +455,11 @@ class FloatingAssistantService : Service() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+
+            if (bold) {
+                typeface = Typeface.DEFAULT_BOLD
+            }
+
             setPadding(0, dp(5), 0, dp(5))
         }
     }
@@ -358,6 +475,8 @@ class FloatingAssistantService : Service() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
+
         removePanel()
 
         bubble?.let {
@@ -381,4 +500,3 @@ class FloatingAssistantService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
-
