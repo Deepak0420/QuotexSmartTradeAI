@@ -1,4 +1,3 @@
-
 package com.quotexsmarttradeai
 
 import android.Manifest
@@ -38,57 +37,34 @@ class MainActivity : AppCompatActivity() {
     private var pendingStart = false
 
     private val overlayPermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
-        ) {
-            if (pendingStart) {
-                checkPermissionsAndStart()
-            }
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (pendingStart) checkPermissionsAndStart()
         }
 
     private val notificationPermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) {
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             startFloatingService()
         }
 
     private val screenCaptureLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
-        ) { result ->
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
 
             if (result.resultCode == RESULT_OK && result.data != null) {
                 try {
-                    val serviceIntent = Intent(
-                        this,
-                        ScreenCaptureService::class.java
-                    ).apply {
-                        putExtra(
-                            ScreenCaptureService.EXTRA_RESULT_CODE,
-                            result.resultCode
-                        )
-                        putExtra(
-                            ScreenCaptureService.EXTRA_RESULT_DATA,
-                            result.data
-                        )
+                    val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                        putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                        putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
                     }
 
-                    ContextCompat.startForegroundService(
-                        this,
-                        serviceIntent
-                    )
-
+                    ContextCompat.startForegroundService(this, serviceIntent)
                     statusText.text = "Screen capture starting..."
 
                 } catch (e: Exception) {
-                    statusText.text =
-                        "Screen capture error: ${e.message}"
+                    statusText.text = "Screen capture error: ${e.message}"
                 }
 
             } else {
-                statusText.text =
-                    "Screen capture permission was not granted"
+                statusText.text = "Screen capture permission was not granted"
             }
         }
 
@@ -123,11 +99,7 @@ class MainActivity : AppCompatActivity() {
                         "SCREEN TEXT READING\n\n" +
                         "${state.status}\n\n" +
                         "OCR status: " +
-                        (if (state.isUsable) {
-                            "PRELIMINARY ONLY"
-                        } else {
-                            "NOT VERIFIED"
-                        }) +
+                        (if (state.isUsable) "PRELIMINARY ONLY" else "NOT VERIFIED") +
                         "\n\n$reasons\n\n$updated\n\n" +
                         "Note: OCR text is not verified OHLC candle data."
                 }
@@ -142,17 +114,13 @@ class MainActivity : AppCompatActivity() {
 
                     val signal = state.signal
 
-                    val signalText = if (
-                        state.isDataValid && signal != null
-                    ) {
+                    val signalText = if (state.isDataValid && signal != null) {
                         signal.direction.name
                     } else {
                         "WAIT - NO VERIFIED SIGNAL"
                     }
 
-                    val indicatorText = if (
-                        state.isDataValid && signal != null
-                    ) {
+                    val indicatorText = if (state.isDataValid && signal != null) {
                         val indicators = signal.indicators
 
                         "EMA 9: ${formatValue(indicators.ema9)}\n" +
@@ -209,10 +177,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun formatTime(timestamp: Long): String {
-        return SimpleDateFormat(
-            "HH:mm:ss",
-            Locale.getDefault()
-        ).format(Date(timestamp))
+        return SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+            .format(Date(timestamp))
     }
 
     private fun createDashboard() {
@@ -246,13 +212,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 25)
         }
 
-        statusText = makeText(
-            "AI Assistant is currently stopped"
-        )
-
-        permissionText = makeText(
-            "Checking permissions..."
-        )
+        statusText = makeText("AI Assistant is currently stopped")
+        permissionText = makeText("Checking permissions...")
 
         chartAnalysisText = makeText(
             "SCREEN TEXT READING\n\nWaiting for chart data..."
@@ -279,9 +240,7 @@ class MainActivity : AppCompatActivity() {
 
         stopButton.setOnClickListener {
             pendingStart = false
-            stopService(
-                Intent(this, FloatingAssistantService::class.java)
-            )
+            stopService(Intent(this, FloatingAssistantService::class.java))
             statusText.text = "AI Assistant stopped"
         }
 
@@ -307,16 +266,24 @@ class MainActivity : AppCompatActivity() {
         )
 
         stopCaptureButton.setOnClickListener {
-            stopService(
-                Intent(this, ScreenCaptureService::class.java)
-            )
+            stopService(Intent(this, ScreenCaptureService::class.java))
             statusText.text = "Screen reading stopped"
         }
 
+        // CSV candle import navigation
+        val importCandlesButton = makeButton(
+            "IMPORT CANDLE DATA (CSV)",
+            Color.rgb(0, 150, 150)
+        )
+
+        importCandlesButton.setOnClickListener {
+            startActivity(
+                Intent(this, CandleImportActivity::class.java)
+            )
+        }
+
         val analysisTitle = makeHeading("SCREEN TEXT ANALYSIS")
-
         val signalTitle = makeHeading("TECHNICAL SIGNAL ENGINE")
-
         val featureTitle = makeHeading("AI FEATURES")
 
         val features = makeText(
@@ -357,6 +324,9 @@ class MainActivity : AppCompatActivity() {
         content.addView(captureInfo)
         content.addView(startCaptureButton)
         content.addView(stopCaptureButton)
+
+        // Show CSV import button on the main dashboard
+        content.addView(importCandlesButton)
 
         content.addView(analysisTitle)
         content.addView(chartAnalysisText)
@@ -400,17 +370,11 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f
             setTextColor(Color.WHITE)
             setPadding(15, 15, 15, 15)
-            background = roundedBackground(
-                Color.rgb(19, 31, 52),
-                14
-            )
+            background = roundedBackground(Color.rgb(19, 31, 52), 14)
         }
     }
 
-    private fun makeButton(
-        value: String,
-        color: Int
-    ): Button {
+    private fun makeButton(value: String, color: Int): Button {
         return Button(this).apply {
             text = value
             textSize = 14f
@@ -429,10 +393,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun roundedBackground(
-        color: Int,
-        radius: Int
-    ): GradientDrawable {
+    private fun roundedBackground(color: Int, radius: Int): GradientDrawable {
         return GradientDrawable().apply {
             setColor(color)
             cornerRadius = radius.toFloat()
@@ -442,7 +403,6 @@ class MainActivity : AppCompatActivity() {
     private fun checkPermissionsAndStart() {
 
         if (!Settings.canDrawOverlays(this)) {
-
             statusText.text = "Overlay permission required"
 
             val intent = Intent(
@@ -455,7 +415,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (Build.VERSION.SDK_INT >= 33) {
-
             val permission = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS
@@ -481,18 +440,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         try {
-            val intent = Intent(
-                this,
-                FloatingAssistantService::class.java
-            )
-
+            val intent = Intent(this, FloatingAssistantService::class.java)
             ContextCompat.startForegroundService(this, intent)
-
             statusText.text = "Starting AI Assistant..."
 
         } catch (e: Exception) {
-            statusText.text =
-                "Unable to start assistant: ${e.message}"
+            statusText.text = "Unable to start assistant: ${e.message}"
         }
 
         updatePermissionStatus()
@@ -510,8 +463,7 @@ class MainActivity : AppCompatActivity() {
             )
 
         } catch (e: Exception) {
-            statusText.text =
-                "Unable to request screen capture: ${e.message}"
+            statusText.text = "Unable to request screen capture: ${e.message}"
         }
     }
 
@@ -544,3 +496,4 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+
