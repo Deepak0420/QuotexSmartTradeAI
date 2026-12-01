@@ -1,4 +1,3 @@
-
 package com.quotexsmarttradeai
 
 import android.app.Notification
@@ -7,31 +6,35 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
-import android.provider.Settings
-import android.content.pm.ServiceInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class FloatingAssistantService : Service() {
 
     companion object {
         const val CHANNEL_ID = "quotex_ai_assistant"
         const val NOTIFICATION_ID = 1001
-        const val ACTION_STOP = "com.quotexsmarttradeai.STOP_ASSISTANT"
+        const val ACTION_STOP =
+            "com.quotexsmarttradeai.STOP_ASSISTANT"
     }
 
     private lateinit var wm: WindowManager
@@ -45,6 +48,9 @@ class FloatingAssistantService : Service() {
     private var reasonsLabel: TextView? = null
     private var updatedLabel: TextView? = null
 
+    private var signalLabel: TextView? = null
+    private var signalDetailsLabel: TextView? = null
+
     private val serviceScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -52,6 +58,8 @@ class FloatingAssistantService : Service() {
     private val white = 0xFFFFFFFF.toInt()
     private val muted = 0xFF9BB5C9.toInt()
     private val yellow = 0xFFFFD54F.toInt()
+    private val red = 0xFFFF6677.toInt()
+    private val green = 0xFF4DDE9A.toInt()
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
@@ -81,6 +89,7 @@ class FloatingAssistantService : Service() {
     }
 
     private fun buildNotification(): Notification {
+
         val openIntent = Intent(this, MainActivity::class.java)
 
         val pendingIntent = PendingIntent.getActivity(
@@ -122,6 +131,7 @@ class FloatingAssistantService : Service() {
     }
 
     private fun startAsForeground() {
+
         createNotificationChannel()
 
         val notification = buildNotification()
@@ -143,9 +153,11 @@ class FloatingAssistantService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         observeChartAnalysis()
+        observeSignalAnalysis()
     }
 
     private fun observeChartAnalysis() {
+
         serviceScope.launch {
             ChartAnalysisRepository.state.collect { state ->
 
@@ -153,9 +165,9 @@ class FloatingAssistantService : Service() {
 
                 qualityLabel?.text =
                     if (state.isUsable) {
-                        "DATA QUALITY: PRELIMINARY"
+                        "OCR: PRELIMINARY ONLY"
                     } else {
-                        "DATA QUALITY: NOT VERIFIED"
+                        "OCR: NOT VERIFIED"
                     }
 
                 reasonsLabel?.text =
@@ -170,15 +182,97 @@ class FloatingAssistantService : Service() {
 
                 updatedLabel?.text =
                     state.lastUpdated?.let {
-                        "Updated: ${
-                            java.text.SimpleDateFormat(
-                                "HH:mm:ss",
-                                java.util.Locale.getDefault()
-                            ).format(java.util.Date(it))
-                        }"
+                        "Screen updated: ${formatTime(it)}"
                     } ?: "Waiting for chart reading"
             }
         }
+    }
+
+    private fun observeSignalAnalysis() {
+
+        serviceScope.launch {
+            SignalAnalysisRepository.state.collect { state ->
+                renderSignalState(state)
+            }
+        }
+    }
+
+    private fun renderSignalState(state: SignalAnalysisState) {
+
+        val signal = state.signal
+
+        val isReady =
+            state.isDataValid && signal != null
+
+        val direction = if (isReady) {
+            signal!!.direction.name
+        } else {
+            "WAIT - NO VERIFIED SIGNAL"
+        }
+
+        signalLabel?.text = direction
+
+        signalLabel?.setTextColor(
+            if (!isReady) {
+                yellow
+            } else {
+                when (signal!!.direction) {
+                    SignalDirection.BUY_BIAS -> green
+                    SignalDirection.SELL_BIAS -> red
+                    SignalDirection.WAIT -> yellow
+                }
+            }
+        )
+
+        val indicatorText = if (isReady) {
+
+            val indicators = signal!!.indicators
+
+            "EMA 9: ${formatValue(indicators.ema9)}\n" +
+            "EMA 21: ${formatValue(indicators.ema21)}\n" +
+            "RSI 14: ${formatValue(indicators.rsi14)}\n" +
+            "MACD: ${formatValue(indicators.macd)}\n" +
+            "MACD Signal: ${formatValue(indicators.macdSignal)}\n" +
+            "Confidence: ${signal.confidence}%"
+
+        } else {
+            "Indicators unavailable until verified candle data is received."
+        }
+
+        val reasonText =
+            if (isReady && signal!!.reasons.isNotEmpty()) {
+                signal.reasons.joinToString(
+                    separator = "\n• ",
+                    prefix = "• "
+                )
+            } else {
+                "• ${state.status}"
+            }
+
+        signalDetailsLabel?.text =
+            "TIMEFRAME: ${state.timeframe.label}\n" +
+            "CANDLES: ${state.candleCount}\n" +
+            "VALIDATION: ${if (state.isDataValid) "VALID" else "NOT VALIDATED"}\n\n" +
+            "INDICATORS\n$indicatorText\n\n" +
+            "REASONS\n$reasonText\n\n" +
+            "UPDATED: ${state.lastUpdated?.let { formatTime(it) } ?: "Not updated"}"
+    }
+
+    private fun formatValue(value: Double?): String {
+        return value?.let {
+            if (it.isFinite()) {
+                String.format(Locale.US, "%.5f", it)
+            } else {
+                "Unavailable"
+            }
+        } ?: "Unavailable"
+    }
+
+    private fun formatTime(timestamp: Long): String {
+        return SimpleDateFormat(
+            "HH:mm:ss",
+            Locale.getDefault()
+        ).format(Date(timestamp))
     }
 
     override fun onStartCommand(
@@ -193,6 +287,7 @@ class FloatingAssistantService : Service() {
         }
 
         try {
+
             startAsForeground()
 
             if (!Settings.canDrawOverlays(this)) {
@@ -213,6 +308,7 @@ class FloatingAssistantService : Service() {
     }
 
     private fun addBubble() {
+
         val b = TextView(this).apply {
             text = "AI"
             textSize = 15f
@@ -252,6 +348,7 @@ class FloatingAssistantService : Service() {
                 ): Boolean {
 
                     when (event.action) {
+
                         MotionEvent.ACTION_DOWN -> {
                             startX = params.x
                             startY = params.y
@@ -262,8 +359,10 @@ class FloatingAssistantService : Service() {
                         }
 
                         MotionEvent.ACTION_MOVE -> {
+
                             val dx =
                                 (event.rawX - downX).toInt()
+
                             val dy =
                                 (event.rawY - downY).toInt()
 
@@ -276,11 +375,13 @@ class FloatingAssistantService : Service() {
 
                             params.x =
                                 (startX - dx).coerceAtLeast(0)
+
                             params.y = startY + dy
 
                             try {
                                 wm.updateViewLayout(view, params)
-                            } catch (_: Exception) {}
+                            } catch (_: Exception) {
+                            }
 
                             return true
                         }
@@ -307,6 +408,7 @@ class FloatingAssistantService : Service() {
     }
 
     private fun togglePanel() {
+
         if (panel != null) {
             removePanel()
             return
@@ -315,7 +417,11 @@ class FloatingAssistantService : Service() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(15))
-            background = shape(0xFF0B1628.toInt(), 20).apply {
+
+            background = shape(
+                0xFF0B1628.toInt(),
+                20
+            ).apply {
                 setStroke(dp(1), cyan)
             }
         }
@@ -329,28 +435,24 @@ class FloatingAssistantService : Service() {
         )
 
         box.addView(
-            label("LIVE ANALYSIS STATUS", 12f, cyan, true)
+            label("SCREEN READING STATUS", 12f, cyan, true)
         )
 
         statusLabel = label(
             "WAITING FOR CHART DATA",
-            18f,
+            15f,
             yellow,
             true
         )
         box.addView(statusLabel)
 
         qualityLabel = label(
-            "DATA QUALITY: NOT VERIFIED",
+            "OCR: NOT VERIFIED",
             11f,
             muted,
             true
         )
         box.addView(qualityLabel)
-
-        box.addView(
-            label("VALIDATION DETAILS", 11f, cyan, true)
-        )
 
         reasonsLabel = label(
             "Waiting for chart reading",
@@ -369,12 +471,37 @@ class FloatingAssistantService : Service() {
         box.addView(updatedLabel)
 
         box.addView(
-            label("TIMEFRAME: 1m + 5m planned", 11f, cyan, true)
+            label("TECHNICAL SIGNAL ENGINE", 13f, cyan, true)
+        )
+
+        signalLabel = label(
+            "WAIT - NO VERIFIED SIGNAL",
+            17f,
+            yellow,
+            true
+        )
+        box.addView(signalLabel)
+
+        signalDetailsLabel = label(
+            "Waiting for verified candle data",
+            11f,
+            white,
+            false
+        )
+        box.addView(signalDetailsLabel)
+
+        box.addView(
+            label(
+                "READ-ONLY ADVISORY MODE",
+                11f,
+                cyan,
+                true
+            )
         )
 
         box.addView(
             label(
-                "No automatic trading. Advisory only.",
+                "No automatic trading. No guaranteed signals.",
                 11f,
                 muted,
                 false
@@ -384,17 +511,20 @@ class FloatingAssistantService : Service() {
         box.addView(
             label("CLOSE PANEL", 13f, cyan, true).apply {
                 setPadding(0, dp(12), 0, dp(5))
-                setOnClickListener { removePanel() }
+                setOnClickListener {
+                    removePanel()
+                }
             }
         )
 
         panel = box
 
         try {
+
             wm.addView(
                 box,
                 WindowManager.LayoutParams(
-                    dp(290),
+                    dp(300),
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -405,37 +535,56 @@ class FloatingAssistantService : Service() {
                 }
             )
 
-            val current = ChartAnalysisRepository.state.value
-
-            statusLabel?.text = current.status
-
-            qualityLabel?.text =
-                if (current.isUsable) {
-                    "DATA QUALITY: PRELIMINARY"
-                } else {
-                    "DATA QUALITY: NOT VERIFIED"
-                }
-
-            reasonsLabel?.text =
-                current.reasons.joinToString(
-                    separator = "\n• ",
-                    prefix = "• "
-                )
+            renderCurrentStates()
 
         } catch (_: Exception) {
+
             panel = null
             statusLabel = null
             qualityLabel = null
             reasonsLabel = null
             updatedLabel = null
+            signalLabel = null
+            signalDetailsLabel = null
         }
     }
 
+    private fun renderCurrentStates() {
+
+        val chartState = ChartAnalysisRepository.state.value
+
+        statusLabel?.text = chartState.status
+
+        qualityLabel?.text =
+            if (chartState.isUsable) {
+                "OCR: PRELIMINARY ONLY"
+            } else {
+                "OCR: NOT VERIFIED"
+            }
+
+        reasonsLabel?.text =
+            chartState.reasons.joinToString(
+                separator = "\n• ",
+                prefix = "• "
+            )
+
+        updatedLabel?.text =
+            chartState.lastUpdated?.let {
+                "Screen updated: ${formatTime(it)}"
+            } ?: "Waiting for chart reading"
+
+        renderSignalState(
+            SignalAnalysisRepository.getCurrentState()
+        )
+    }
+
     private fun removePanel() {
+
         panel?.let {
             try {
                 wm.removeView(it)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
         panel = null
@@ -443,6 +592,8 @@ class FloatingAssistantService : Service() {
         qualityLabel = null
         reasonsLabel = null
         updatedLabel = null
+        signalLabel = null
+        signalDetailsLabel = null
     }
 
     private fun label(
@@ -451,7 +602,9 @@ class FloatingAssistantService : Service() {
         color: Int,
         bold: Boolean
     ): TextView {
+
         return TextView(this).apply {
+
             text = value
             textSize = size
             setTextColor(color)
@@ -468,6 +621,7 @@ class FloatingAssistantService : Service() {
         color: Int,
         radius: Int
     ): GradientDrawable {
+
         return GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
@@ -475,6 +629,7 @@ class FloatingAssistantService : Service() {
     }
 
     override fun onDestroy() {
+
         serviceScope.cancel()
 
         removePanel()
@@ -482,7 +637,8 @@ class FloatingAssistantService : Service() {
         bubble?.let {
             try {
                 wm.removeView(it)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
         bubble = null
@@ -500,3 +656,4 @@ class FloatingAssistantService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
+
