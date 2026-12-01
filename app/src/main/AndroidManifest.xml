@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -17,27 +18,27 @@
         <activity
             android:name=".MainActivity"
             android:exported="true">
-
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-
         </activity>
 
         <activity
             android:name=".CandleImportActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".OutcomeTrackerActivity"
+            android:exported="false" />
+
         <service
             android:name=".FloatingAssistantService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
-
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-requested floating Quotex chart analysis assistant" />
-
         </service>
 
         <service
@@ -48,4 +49,3 @@
     </application>
 
 </manifest>
-
